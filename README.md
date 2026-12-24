@@ -1,56 +1,32 @@
-# Ochrebin
+# Ochre Examples
 
-A small, file-backed **URL Shortener & Paste JSON HTTP API** built in **Ochre (`0.1.0-alpha.8`)** using `@slug` and `@uuid`.
+A collection of example applications and services built with [Ochre](https://ochrelang.org).
 
-## Run & Test
+## Examples
+
+| Example | Description | Highlights |
+| --- | --- | --- |
+| [`ochrebin`](./ochrebin) | File-backed URL shortener & paste HTTP service with a web UI | `http_serve`, JSON persistence, `@slug`, `@uuid`, HTML frontend |
+
+## Running an Example
+
+Each example is a self-contained Ochre project in its own directory. Pick one, `cd` into it, and run:
 
 ```bash
-# Type-check & run tests
+cd ochrebin
 ochre check src/main.och
 ochre test src/main.och
-
-# Start the server (defaults: port 18780, store ./ochrebin.json)
 ochre run src/main.och
-
-# Or customize port & store path
-OCHREBIN_PORT=19000 OCHREBIN_DB=data.json ochre run src/main.och
 ```
 
-## Endpoints
+See each example's `README.md` for endpoints, configuration, and usage details.
 
-- `GET /` — Service info and endpoint list
-- `GET /health` — Health check
-- `GET /stats` — Aggregate link/paste counts, hits, and views
-- `GET /links` — List all short links
-- `POST /links` — Create a short link (`{"url", "code"?, "title"?}`)
-- `GET /links/:code` — Fetch link metadata
-- `GET /go/:code` — Resolve link and increment `hits`
-- `DELETE /links/:code` — Delete a short link (`204 No Content`)
-- `GET /pastes` — List all pastes
-- `POST /pastes` — Create a paste (`{"content", "title"?, "language"?, "slug"?}`)
-- `GET /pastes/:slug` — Fetch paste JSON and increment `views`
-- `GET /pastes/:slug/raw` — Fetch plain-text paste content and increment `views`
-- `DELETE /pastes/:slug` — Delete a paste (`204 No Content`)
+## Adding a New Example
 
-## Quick Examples
+1. Create a new directory at the repository root (e.g. `my-example/`).
+2. Include its own `ochre.toml`, `src/`, and `README.md`.
+3. Add a row for it in the **Examples** table above.
 
-```bash
-# Create a short link
-curl -X POST -H 'Content-Type: application/json' \
-  --data '{"url":"https://ochrelang.org/docs","code":"Ochre Docs","title":"Docs"}' \
-  http://127.0.0.1:18780/links
+## License
 
-# Resolve it (increments hit counter)
-curl http://127.0.0.1:18780/go/ochre-docs
-
-# Create a paste
-curl -X POST -H 'Content-Type: application/json' \
-  --data '{"title":"Hello Ochre","language":"ochre","content":"fn main() => say(\"hi\")"}' \
-  http://127.0.0.1:18780/pastes
-
-# Fetch raw paste text
-curl http://127.0.0.1:18780/pastes/hello-ochre/raw
-
-# Check stats
-curl http://127.0.0.1:18780/stats
-```
+See [LICENSE](./LICENSE).
