@@ -1,0 +1,33 @@
+{
+  "$packages": {
+    "hex": {
+      "dependencies": {},
+      "entry": "src/main.och",
+      "registry": "https://packages.ochrelang.org",
+      "sha256": "295e3e0e95f96c56ab9a9451e3f2941cd703d437eb135621fa6880cb042c6555",
+      "version": "1.0.0",
+      "yanked": false
+    },
+    "slug": {
+      "dependencies": {},
+      "entry": "src/main.och",
+      "registry": "https://packages.ochrelang.org",
+      "sha256": "e95fda2efc48ed2de8cd3519a24d32858d1a4f29b8068d91ae31ad760662c0a0",
+      "version": "1.0.0",
+      "yanked": false
+    },
+    "uuid": {
+      "dependencies": {
+        "hex": {
+          "package": "hex",
+          "version": "^1"
+        }
+      },
+      "entry": "src/main.och",
+      "registry": "https://packages.ochrelang.org",
+      "sha256": "0adf0f6ecbf54e0d312a10dcd24fff414fa17ad34c7dbb00babad5ccccd70b22",
+      "version": "1.0.0",
+      "yanked": false
+    }
+  }
+}
