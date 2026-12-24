@@ -1,3 +1,4 @@
 **/.ochre/
 **/ochrebin.json
+**/stash.json
 *.log

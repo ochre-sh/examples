@@ -7,6 +7,7 @@ A collection of example applications and services built with [Ochre](https://och
 | Example | Description | Highlights |
 | --- | --- | --- |
 | [`ochrebin`](./ochrebin) | File-backed URL shortener & paste HTTP service with a web UI | `http_serve`, JSON persistence, `@slug`, `@uuid`, HTML frontend |
+| [`ochre-stash`](./ochre-stash) | Fast terminal CLI snippet & note manager with tags, pinning, search, and Markdown export | `args()`, CLI flag parsing, JSON persistence, `@slug`, `@uuid` |
 
 ## Running an Example
 
