@@ -28,6 +28,10 @@ See each example's `README.md` for endpoints, configuration, and usage details.
 2. Include its own `ochre.toml`, `src/`, and `README.md`.
 3. Add a row for it in the **Examples** table above.
 
+## Author
+
+Akarikev
+
 ## License
 
 See [LICENSE](./LICENSE).

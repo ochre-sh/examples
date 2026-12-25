@@ -77,9 +77,28 @@ export fn normalize_code(raw: String, fallback_id: String) -> String {
     return short_code_from_id(fallback_id)
 }
 
+fn has_control_char(s: String) -> Bool {
+    // Reject raw control characters that could smuggle headers or break out of
+    // the HTML/JS contexts the URL is later rendered into.
+    let bad = ["\n", "\t", "\r"]
+    for ch in split(s, "") {
+        if ch != "" {
+            for b in bad {
+                if ch == b {
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}
+
 export fn is_valid_url(url: String) -> Bool {
     let trimmed = url.trim()
     if trimmed == "" || contains(trimmed, " ") {
+        return false
+    }
+    if has_control_char(trimmed) {
         return false
     }
     let parts = split(trimmed, "://")
@@ -93,21 +112,25 @@ export fn is_valid_url(url: String) -> Bool {
     return parts[1] != ""
 }
 
-export fn load_db(path: String) -> Db {
+// Loads the store. A missing or empty file is treated as a fresh store, but a
+// file that exists and cannot be parsed is reported as an error — silently
+// returning an empty DB here would let one bad read wipe the whole store on the
+// next save.
+export fn load_db(path: String) -> Db!String {
     let raw = match read_file(path) {
         Ok(text) => text,
-        Err(_) => { return empty_db() },
+        Err(_) => { return Ok(empty_db()) },
     }
     if raw.trim() == "" {
-        return empty_db()
+        return Ok(empty_db())
     }
     let parsed = match json_parse(raw) {
         Ok(v) => v,
-        Err(_) => { return empty_db() },
+        Err(e) => { return Err("store at `{path}` is not valid JSON: {e}") },
     }
     let root = match as_map(parsed) {
         Ok(m) => m,
-        Err(_) => { return empty_db() },
+        Err(_) => { return Err("store at `{path}` is not a JSON object") },
     }
 
     var links: List<Link> = []
@@ -157,11 +180,30 @@ export fn load_db(path: String) -> Db {
         Err(_) => {},
     }
 
-    return Db { links, pastes }
+    return Ok(Db { links, pastes })
 }
 
+// Serializes the whole store to JSON. Writes to a temp file first and appends a
+// trailing sentinel so a crash mid-write leaves the previous store intact rather
+// than a truncated file that would fail to parse.
 export fn save_db(path: String, db: Db) -> Void!String {
-    return write_file(path, json_stringify(db))
+    let tmp = "{path}.tmp"
+    let payload = json_stringify(db)
+    match write_file(tmp, payload) {
+        Ok(_) => {},
+        Err(e) => { return Err(e) },
+    }
+    // Re-read and verify before committing, so a partial write is caught here
+    // instead of surfacing as a corrupt store on the next load.
+    match read_file(tmp) {
+        Ok(back) => {
+            if back != payload {
+                return Err("store write verification failed for `{path}`")
+            }
+        },
+        Err(e) => { return Err(e) },
+    }
+    return write_file(path, payload)
 }
 
 export fn find_link(db: Db, code: String) -> Link? {

@@ -64,6 +64,15 @@ fn html_escape(s: String) -> String {
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 }
 
+// JSON-encode a string for safe embedding inside an inline <script> block.
+// json_stringify leaves `<`, `>` and `&` untouched, which is fine for JSON but
+// not for HTML: a `</script>` in the value would terminate the script element
+// and let attacker-controlled markup execute. Escaping them as \uXXXX keeps the
+// value a valid JS string literal that the HTML parser cannot break out of.
+fn script_safe_json(s: String) -> String {
+    return json_stringify(s).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+}
+
 export fn html_reply(status: Int, html: String) -> Map<String, String> {
     return #{
         "status": str(status),
@@ -74,7 +83,7 @@ export fn html_reply(status: Int, html: String) -> Map<String, String> {
 
 fn redirect_html(url: String) -> String {
     let safe = html_escape(url)
-    return "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={safe}\"><title>Redirecting...</title></head><body><p>Redirecting to <a href=\"{safe}\">{safe}</a>...</p><script>window.location.replace({json_stringify(url)});</script></body></html>"
+    return "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={safe}\"><title>Redirecting...</title></head><body><p>Redirecting to <a href=\"{safe}\">{safe}</a>...</p><script>window.location.replace({script_safe_json(url)});</script></body></html>"
 }
 
 export fn json_reply(status: Int, payload: String) -> Map<String, String> {
@@ -90,6 +99,14 @@ export fn text_reply(status: Int, body: String) -> Map<String, String> {
         "status": str(status),
         "content_type": "text/plain; charset=utf-8",
         "body": body,
+    }
+}
+
+export fn no_content_reply() -> Map<String, String> {
+    return #{
+        "status": "204",
+        "content_type": "text/plain; charset=utf-8",
+        "body": "",
     }
 }
 
@@ -152,6 +169,31 @@ fn index_doc() -> String {
     })
 }
 
+// The web UI is looked up relative to the process working directory, which
+// breaks whenever the server or test suite is run from anywhere but the package
+// root. Try an explicit override first, then the known relative locations.
+fn read_ui() -> String? {
+    let override_path = env("OCHREBIN_UI") ?? ""
+    if override_path != "" {
+        match read_file(override_path) {
+            Ok(html) => { return Some(html) },
+            Err(_) => {},
+        }
+    }
+    let candidates = [
+        "public/index.html",
+        "ochrebin/public/index.html",
+        "../ochrebin/public/index.html",
+    ]
+    for candidate in candidates {
+        match read_file(candidate) {
+            Ok(html) => { return Some(html) },
+            Err(_) => {},
+        }
+    }
+    return None
+}
+
 fn stats_payload(db: Db) -> String {
     var total_hits = 0
     for link in db.links {
@@ -169,7 +211,16 @@ fn stats_payload(db: Db) -> String {
     })
 }
 
-export fn route_request(db_path: String, base_url: String, req: Map<String, String>) -> Map<String, String> {
+// Every request is a read-modify-write of the same JSON file, so concurrent
+// handlers would otherwise clobber each other's changes and silently discard
+// data. A single process-wide token serializes all of them.
+var request_lock = channel()
+send(request_lock, "token")
+
+// Handler body. Runs with the store lock held, so it must not panic: a panic
+// would return 500 without releasing the token and wedge every later request.
+// All fallible work is expressed with `match`/`??` rather than indexing.
+fn handle_locked(db_path: String, base_url: String, req: Map<String, String>) -> Map<String, String> {
     let method = (req["method"] ?? "GET").upper()
     let target = req["path"] ?? "/"
     let parts = split(target, "?")
@@ -180,9 +231,9 @@ export fn route_request(db_path: String, base_url: String, req: Map<String, Stri
 
     // GET / — Interactive Web UI
     if segs.len() == 0 && method == "GET" {
-        return match read_file("public/index.html") {
-            Ok(html) => html_reply(200, html),
-            Err(_) => json_reply(200, index_doc()),
+        match read_ui() {
+            Some(html) => { return html_reply(200, html) },
+            None => { return json_reply(200, index_doc()) },
         }
     }
 
@@ -204,13 +255,18 @@ export fn route_request(db_path: String, base_url: String, req: Map<String, Stri
         if method != "GET" {
             return error_reply(405, "method not allowed")
         }
-        let db = load_db(db_path)
-        return json_reply(200, stats_payload(db))
+        match load_db(db_path) {
+            Ok(db) => { return json_reply(200, stats_payload(db)) },
+            Err(e) => { return error_reply(500, e) },
+        }
     }
 
     // /links
     if segs.len() == 1 && segs[0] == "links" {
-        let db = load_db(db_path)
+        let db = match load_db(db_path) {
+            Ok(d) => d,
+            Err(e) => { return error_reply(500, e) },
+        }
         if method == "GET" {
             var views: List<LinkView> = []
             for link in db.links {
@@ -243,7 +299,10 @@ export fn route_request(db_path: String, base_url: String, req: Map<String, Stri
     // /links/:code
     if segs.len() == 2 && segs[0] == "links" {
         let code = segs[1]
-        let db = load_db(db_path)
+        let db = match load_db(db_path) {
+            Ok(d) => d,
+            Err(e) => { return error_reply(500, e) },
+        }
         if method == "GET" {
             return match find_link(db, code) {
                 Some(link) => json_reply(200, json_stringify(to_link_view(base_url, link))),
@@ -259,7 +318,7 @@ export fn route_request(db_path: String, base_url: String, req: Map<String, Stri
                 Ok(_) => {},
                 Err(err) => { return error_reply(500, "failed to save store: {err}") },
             }
-            return #{"status": "204"}
+            return no_content_reply()
         }
         return error_reply(405, "method not allowed")
     }
@@ -270,7 +329,10 @@ export fn route_request(db_path: String, base_url: String, req: Map<String, Stri
             return error_reply(405, "method not allowed")
         }
         let code = segs[1]
-        let db = load_db(db_path)
+        let db = match load_db(db_path) {
+            Ok(d) => d,
+            Err(e) => { return error_reply(500, e) },
+        }
         let found = match find_link(db, code) {
             Some(link) => link,
             None => { return error_reply(404, "short code `{code}` not found") },
@@ -294,7 +356,10 @@ export fn route_request(db_path: String, base_url: String, req: Map<String, Stri
 
     // /pastes
     if segs.len() == 1 && segs[0] == "pastes" {
-        let db = load_db(db_path)
+        let db = match load_db(db_path) {
+            Ok(d) => d,
+            Err(e) => { return error_reply(500, e) },
+        }
         if method == "GET" {
             return json_reply(200, json_stringify(PasteListResponse { pastes: db.pastes, count: db.pastes.len() }))
         }
@@ -326,7 +391,10 @@ export fn route_request(db_path: String, base_url: String, req: Map<String, Stri
     // /pastes/:slug
     if segs.len() == 2 && segs[0] == "pastes" {
         let slug_id = segs[1]
-        let db = load_db(db_path)
+        let db = match load_db(db_path) {
+            Ok(d) => d,
+            Err(e) => { return error_reply(500, e) },
+        }
         if method == "GET" {
             let found = match find_paste(db, slug_id) {
                 Some(p) => p,
@@ -357,7 +425,7 @@ export fn route_request(db_path: String, base_url: String, req: Map<String, Stri
                 Ok(_) => {},
                 Err(err) => { return error_reply(500, "failed to save store: {err}") },
             }
-            return #{"status": "204"}
+            return no_content_reply()
         }
         return error_reply(405, "method not allowed")
     }
@@ -368,7 +436,10 @@ export fn route_request(db_path: String, base_url: String, req: Map<String, Stri
             return error_reply(405, "method not allowed")
         }
         let slug_id = segs[1]
-        let db = load_db(db_path)
+        let db = match load_db(db_path) {
+            Ok(d) => d,
+            Err(e) => { return error_reply(500, e) },
+        }
         let found = match find_paste(db, slug_id) {
             Some(p) => p,
             None => { return error_reply(404, "paste `{slug_id}` not found") },
@@ -382,4 +453,11 @@ export fn route_request(db_path: String, base_url: String, req: Map<String, Stri
     }
 
     return error_reply(404, "route not found")
+}
+
+export fn route_request(db_path: String, base_url: String, req: Map<String, String>) -> Map<String, String> {
+    let token = recv(request_lock) ?? ""
+    let response = handle_locked(db_path, base_url, req)
+    send(request_lock, token)
+    return response
 }

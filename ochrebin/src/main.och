@@ -138,7 +138,88 @@ test "http routes round-trip links and pastes through file store" {
     assert((raw_paste["status"] ?? "") == "200")
     assert((raw_paste["body"] ?? "") == "let x = 42")
 
-    let loaded = load_db(tmp)
+    let loaded = match load_db(tmp) {
+        Ok(d) => d,
+        Err(_) => {
+            assert(false)
+            return
+        },
+    }
     assert(loaded.links.len() == 1)
     assert(loaded.pastes.len() == 1)
+}
+
+test "redirect page cannot be broken out of with a script-closing url" {
+    let tmp = "/tmp/ochrebin_test_xss.json"
+    let base = "http://127.0.0.1:18780"
+    let _ = save_db(tmp, empty_db())
+
+    let payload = "https://example.com/</script><svg/onload=alert(1)>"
+    let created = route_request(tmp, base, #{
+        "method": "POST",
+        "path": "/links",
+        "body": json_stringify(#{"url": payload, "code": "xss"}),
+    })
+    assert((created["status"] ?? "") == "201")
+
+    let redirect = route_request(tmp, base, #{"method": "GET", "path": "/go/xss", "body": ""})
+    let html = redirect["body"] ?? ""
+    // The raw closing tag must never appear inside the inline script.
+    assert(!contains(html, "</script><svg"))
+    assert(contains(html, "\\u003c/script\\u003e"))
+}
+
+test "concurrent writes are serialized instead of clobbering each other" {
+    let tmp = "/tmp/ochrebin_test_concurrency.json"
+    let base = "http://127.0.0.1:18780"
+    let _ = save_db(tmp, empty_db())
+
+    var tasks = []
+    for i in 0..20 {
+        let code = "c{i}"
+        let t = spawn {
+            let _ = route_request(tmp, base, #{
+                "method": "POST",
+                "path": "/links",
+                "body": json_stringify(#{"url": "https://example.com/{code}", "code": code}),
+            })
+        }
+        tasks = tasks.push(t)
+    }
+    for t in tasks {
+        join(t)
+    }
+
+    let loaded = match load_db(tmp) {
+        Ok(d) => d,
+        Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(loaded.links.len() == 20)
+}
+
+test "a corrupt store is reported rather than silently reset" {
+    let tmp = "/tmp/ochrebin_test_corrupt.json"
+    // Deliberately not a `{`: a literal brace inside a string is parsed as an
+    // interpolation, so a JSON-looking fragment here would not compile.
+    let _ = write_file(tmp, "this is not json at all")
+
+    match load_db(tmp) {
+        Ok(_) => assert(false),
+        Err(_) => {},
+    }
+
+    // A missing file is still treated as a fresh store.
+    match load_db("/tmp/ochrebin_test_missing.json") {
+        Ok(db) => assert(db.links.len() == 0),
+        Err(_) => assert(false),
+    }
+}
+
+test "urls with control characters are rejected" {
+    assert(!is_valid_url("https://example.com/\nx"))
+    assert(!is_valid_url("https://example.com/\tx"))
+    assert(is_valid_url("https://example.com/ok"))
 }
